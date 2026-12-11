@@ -1,0 +1,8 @@
+{
+  "name": "heraldwright",
+  "version": "0.1.0",
+  "description": "An AI marketing team for Claude Code: plans campaigns, writes platform-ready posts, designs carousels and banners, scripts and renders short videos, and checks every claim against your sources. Nothing is posted without your approval.",
+  "author": { "name": "cproduct-builder" },
+  "license": "MIT",
+  "keywords": ["marketing", "content", "launch", "social", "video"]
+}

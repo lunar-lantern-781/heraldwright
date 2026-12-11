@@ -1,0 +1,25 @@
+{
+  "_note": "Platform limits change. Verify before a big campaign and update this file; the linter and agents read it.",
+  "_checked": "2026-12-11",
+  "linkedin": {
+    "text_max": 3000, "emoji_max": 0, "hashtags_max": 5,
+    "image": [1200, 627], "portrait": [1080, 1350], "document_slide": [1080, 1350],
+    "page_logo": [400, 400], "page_cover": [1128, 191]
+  },
+  "instagram": {
+    "text_max": 2200, "emoji_max": 2, "hashtags_max": 5,
+    "portrait": [1080, 1350], "square": [1080, 1080], "reel": [1080, 1920],
+    "profile": [320, 320], "carousel_slides_max": 20
+  },
+  "youtube-title": { "text_max": 100, "text_recommended": 70, "emoji_max": 0 },
+  "youtube-description": { "text_max": 5000, "emoji_max": 2 },
+  "youtube": {
+    "thumbnail": [1280, 720], "thumbnail_bytes_max": 2097152,
+    "banner": [2560, 1440], "banner_safe": [1546, 423], "profile": [800, 800],
+    "short": [1080, 1920], "short_seconds_max": 180
+  },
+  "x": { "text_max": 280, "emoji_max": 2, "hashtags_max": 2 },
+  "reddit": { "title_max": 300, "emoji_max": 0, "hashtags_max": 0 },
+  "hn-title": { "text_max": 80, "emoji_max": 0, "hashtags_max": 0 },
+  "alt-text": { "text_max": 1000, "emoji_max": 0 }
+}

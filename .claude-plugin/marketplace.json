@@ -1,0 +1,12 @@
+{
+  "name": "heraldwright-marketplace",
+  "description": "Heraldwright: an AI marketing team for Claude Code that prepares honest, premium launch content.",
+  "owner": { "name": "cproduct-builder" },
+  "plugins": [
+    {
+      "name": "heraldwright",
+      "source": "./heraldwright",
+      "description": "A marketing lead and six specialist agents that plan, write, design and script launch content for LinkedIn, Instagram, YouTube and more, with every claim checked and every post approved by you."
+    }
+  ]
+}

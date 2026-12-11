@@ -35,6 +35,7 @@ Check with `python3 ${CLAUDE_PLUGIN_ROOT}/scripts/check_tools.py`. If tools are 
 ## 3. Voice
 Follow `.heraldwright/voice.md`.
 - **Similar to the owner, never a clone.** Pick a voice from the installed text-to-speech engine that matches the owner's voice *profile* (pitch range, pace, warmth, accent, energy) described in `voice.md`. Do not train or clone a model on recordings of the owner or anyone else, and never imitate a real, identifiable person.
+- Narrate with `~/.heraldwright-tools/venv/bin/python ${CLAUDE_PLUGIN_ROOT}/scripts/speak.py narration.txt narration.wav --voice <id> --speed <x>` using the voice and speed in `voice.md`.
 - Or use the owner's own recording if they provide one for this video.
 - Write the narration for the ear: short sentences, natural pauses (use the engine's pause syntax), numbers spoken naturally.
 - If the voice is synthetic and realistic, flag in the handoff that YouTube's "altered or synthetic content" setting may apply; the claims checker decides.

@@ -33,12 +33,16 @@ def main():
         ("ffmpeg (joins clips, audio, captions)", bool(shutil.which("ffmpeg")),
          "brew install ffmpeg  (macOS) or your package manager"),
     ]
-    tts = [n for n in ("piper", "kokoro", "say", "espeak-ng") if shutil.which(n)]
+    tts = []
+    venv_py = os.path.join(TOOLS_DIR, "venv", "bin", "python")
+    if os.path.exists(venv_py) and subprocess.run([venv_py, "-c", "import kokoro"], capture_output=True).returncode == 0:
+        tts.append("kokoro (tools venv)")
+    tts += [n for n in ("piper", "say") if shutil.which(n)]
     for label, ok, fix in rows:
         print(f"  {'OK     ' if ok else 'MISSING'} {label}" + ("" if ok else f"  →  {fix}"))
     print(f"  {'OK     ' if tts else 'MISSING'} Text-to-speech engines: {', '.join(tts) if tts else 'none'}"
           + ("" if tts else "  →  see templates/voice.md for options"))
-    if tts == ["say"]:
+    if tts and all(t == "say" for t in tts):
         print("           note: macOS 'say' voices sound robotic; a better local engine is recommended for narration")
     images_ok = rows[0][1]
     video_ok = all(ok for _, ok, _ in rows) and bool(tts)

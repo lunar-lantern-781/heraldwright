@@ -8,7 +8,7 @@ Run with the tools environment's Python:
 Script markup (plain text, one phrase per line):
   line break    a short pause (--pause seconds)
   blank line    end of a thought: twice the pause
-  *word*        emphasis: a small beat before it, then slightly slower, louder and higher.
+  *word*        emphasis: a small beat before it and a smooth lift in volume; the voice itself is untouched.
                 Use it on one or two words a sentence at most, the ones a person would press on.
   |             a deliberate beat mid-sentence, without breaking the sentence's intonation
 --voice       one voice id (templates/voice.md) or a weighted blend: am_liam:0.7,am_eric:0.3
@@ -26,9 +26,8 @@ os.environ.setdefault("HF_HOME", os.path.join(os.path.expanduser("~/.heraldwrigh
 
 RATE = 24000
 BEAT = 0.16          # seconds of silence for "|" and before an emphasised word
-EMPH_TEMPO = 0.9     # emphasised words are about 11% longer
-EMPH_PITCH = 1.04    # and about 4% higher
-EMPH_GAIN = 1.35     # and about 2.6 dB louder
+EMPH_GAIN = 1.25     # emphasised words are about 2 dB louder, eased in and out (no pitch or tempo
+                     # processing: cutting and stretching single words makes the voice break)
 TONES = {"light": "highpass=f=90,equalizer=f=180:t=q:w=1.2:g=-4,equalizer=f=3200:t=q:w=1.5:g=2"}
 MARK = re.compile(r"\*([^*]+)\*|\|")
 
@@ -81,27 +80,38 @@ def fade(a, ms=8):
 
 
 def shape(audio, tokens, spans, emph, beats):
-    """Cut the line at token edges; stretch and lift emphasised words; insert beats."""
+    """Insert beats at word edges and ease emphasised words up in volume; never cut inside a word."""
     import numpy as np
-    silence = np.zeros(int(RATE * BEAT), dtype=np.float32)
-    pieces, last = [], 0
+    gain = np.ones(len(audio), dtype=np.float32)
+    ease = int(RATE * 0.04)
     for tok, (s, e) in zip(tokens, spans):
-        if tok.start_ts is None or tok.end_ts is None:
+        if tok.start_ts is None or not any(s >= es and e <= ee for es, ee in emph):
             continue
-        a, b = int(tok.start_ts * RATE), int(tok.end_ts * RATE)
-        if a > last:
-            pieces.append(audio[last:a])
-        if any(s == bs for bs in beats):
-            pieces.append(silence)
-        word = audio[a:b]
-        if word.size and any(s >= es and e <= ee for es, ee in emph):
-            if any(s == es for es, _ in emph):
-                pieces.append(silence[: len(silence) // 2])
-            filt = f"asetrate={RATE * EMPH_PITCH:.0f},aresample={RATE},atempo={EMPH_TEMPO / EMPH_PITCH:.4f}"
-            word = fade(ffmpeg(word, filt) * EMPH_GAIN)
-        pieces.append(word)
-        last = b
-    pieces.append(audio[last:])
+        a, b = int(tok.start_ts * RATE), min(len(audio), int(tok.end_ts * RATE))
+        lo, hi = max(0, a - ease), min(len(audio), b + ease)
+        env = np.full(hi - lo, EMPH_GAIN, dtype=np.float32)
+        up, down = a - lo, hi - b
+        env[:up] = 1 + (EMPH_GAIN - 1) * (0.5 - 0.5 * np.cos(np.linspace(0, np.pi, up)))
+        env[len(env) - down:] = 1 + (EMPH_GAIN - 1) * (0.5 + 0.5 * np.cos(np.linspace(0, np.pi, down)))
+        gain[lo:hi] = np.maximum(gain[lo:hi], env)
+    audio = audio * gain
+    cuts = {}
+    for tok, (s, _) in zip(tokens, spans):
+        if tok.start_ts is None:
+            continue
+        if s in beats:
+            cuts[int(tok.start_ts * RATE)] = BEAT          # "|": a full beat
+        elif any(s == es for es, _ in emph):
+            cuts.setdefault(int(tok.start_ts * RATE), BEAT / 2)  # before a pressed word: a half beat
+    if not cuts:
+        return audio
+    pieces, last = [], 0
+    for c in sorted(cuts):
+        if c > last:
+            pieces.append(fade(audio[last:c].copy(), ms=6))
+        pieces.append(np.zeros(int(RATE * cuts[c]), dtype=np.float32))
+        last = c
+    pieces.append(fade(audio[last:].copy(), ms=6))
     return np.concatenate([p for p in pieces if p.size])
 
 

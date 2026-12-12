@@ -3,7 +3,7 @@
 
 Run with the tools environment's Python:
   ~/.heraldwright-tools/venv/bin/python speak.py <script.txt> <out.wav> --voice am_liam
-      [--speed 1.0] [--pause 0.28] [--tone light] [--lang a]
+      [--speed 1.0] [--pause 0.28] [--tone light] [--lang a] [--timings lines.json]
 
 Script markup (plain text, one phrase per line):
   line break    a short pause (--pause seconds)
@@ -13,6 +13,7 @@ Script markup (plain text, one phrase per line):
   |             a deliberate beat mid-sentence, without breaking the sentence's intonation
 --voice       one voice id (templates/voice.md) or a weighted blend: am_liam:0.7,am_eric:0.3
 --tone light  a gentle bass cut and a touch of clarity (needs ffmpeg)
+--timings     write each line's start/end as JSON, plus an .srt with the same name, for captions
 --lang        a = American English, b = British English, h = Hindi. Default: the voice's first letter.
 Emphasis and beats need word timings, which Kokoro gives for English only; in other languages
 they are dropped with a warning and the line is read plainly. Telugu: see templates/voice.md.
@@ -134,6 +135,21 @@ def blend(pipe, spec):
     return sum(pipe.load_voice(v) * (w / total) for v, w in pairs)
 
 
+def srt_time(t):
+    ms = int(round(t * 1000))
+    return f"{ms // 3600000:02d}:{ms // 60000 % 60:02d}:{ms // 1000 % 60:02d},{ms % 1000:03d}"
+
+
+def write_timings(path, cues):
+    """Line timings as JSON (for scene timing) and, next to it, an .srt (for captions)."""
+    import json
+    with open(path, "w") as f:
+        json.dump(cues, f, indent=1)
+    with open(os.path.splitext(path)[0] + ".srt", "w") as f:
+        for i, c in enumerate(cues, 1):
+            f.write(f"{i}\n{srt_time(c['start'])} --> {srt_time(c['end'])}\n{c['text']}\n\n")
+
+
 def opt(argv, name, default):
     return argv[argv.index(name) + 1] if name in argv else default
 
@@ -160,11 +176,12 @@ def main(argv):
     pipe = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M")
     style = blend(pipe, voice)
     pause = np.zeros(int(RATE * gap), dtype=np.float32)
-    chunks, warned = [], False
+    chunks, warned, cues, pos = [], False, [], 0
     for raw in open(src).read().strip().split("\n"):
         if not raw.strip():
             if chunks:
                 chunks.append(pause)  # end of a thought: one extra gap
+                pos += len(pause)
             continue
         text, emph, beats = parse(raw.strip())
         parts = []
@@ -177,11 +194,16 @@ def main(argv):
                 print("Note: emphasis and beats need English word timings; reading those lines plainly.")
                 warned = True
             parts.append(audio)
-        chunks += [trim(np.concatenate(parts)), pause]
+        spoken = trim(np.concatenate(parts))
+        cues.append({"start": round(pos / RATE, 3), "end": round((pos + len(spoken)) / RATE, 3), "text": text})
+        chunks += [spoken, pause]
+        pos += len(spoken) + len(pause)
     audio = np.concatenate(chunks[:-1])
     if tone:
         audio = ffmpeg(audio, TONES[tone])
     sf.write(out, audio, RATE)
+    if "--timings" in argv:
+        write_timings(opt(argv, "--timings", ""), cues)
     print(f"OK {out} {len(audio) / RATE:.1f}s voice={voice} speed={speed} pause={gap} tone={tone or 'none'}")
     return 0
 

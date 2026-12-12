@@ -12,6 +12,7 @@ RENDER = os.path.join(ROOT, "scripts", "render.py")
 SPECS = os.path.join(ROOT, "templates", "platform-specs.json")
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 from render import find_browser  # noqa: E402
+from speak import parse  # noqa: E402
 
 SOURCES = """| id | Claim | Source | Status |
 |---|---|---|---|
@@ -106,6 +107,16 @@ class RenderTests(unittest.TestCase):
             code, out = run([RENDER, html, os.path.join(d, "a.png"), "--size", "1080x1350"])
             self.assertEqual(code, 0, out)
             self.assertIn("1080x1350", out)
+
+class SpeakMarkupTest(unittest.TestCase):
+    def test_emphasis_and_beats(self):
+        text, emph, beats = parse("It *refuses* to | close a sprint.")
+        self.assertEqual(text, "It refuses to close a sprint.")
+        self.assertEqual([text[a:b] for a, b in emph], ["refuses"])
+        self.assertEqual([text[a:] for a in beats], ["close a sprint."])
+
+    def test_plain_line_unchanged(self):
+        self.assertEqual(parse("You stay in charge."), ("You stay in charge.", [], []))
 
 
 if __name__ == "__main__":

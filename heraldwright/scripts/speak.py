@@ -1,18 +1,108 @@
 #!/usr/bin/env python3
-"""Narrate text with Kokoro (local, no cloning) into a WAV file.
+"""Narrate a script with Kokoro (local, no cloning) into a WAV file.
 
 Run with the tools environment's Python:
-  ~/.heraldwright-tools/venv/bin/python speak.py <text-file> <out.wav> --voice am_michael [--speed 1.0] [--pause 0.35] [--lang a]
---lang: a = American English, b = British English. Voice ids: see templates/voice.md.
-Each line becomes one phrase; --pause is the gap in seconds between lines (0.25 for a brisk reel,
-0.5 for a calm explainer). A blank line ends a thought and gets twice the gap, which sounds more natural
-than equal gaps everywhere. Kokoro's own silence at each phrase's edges is trimmed so gaps are exact.
---voice may blend voices by weight, e.g. am_liam:0.7,am_eric:0.3 (same language prefix only).
+  ~/.heraldwright-tools/venv/bin/python speak.py <script.txt> <out.wav> --voice am_liam
+      [--speed 1.0] [--pause 0.28] [--tone light] [--lang a]
+
+Script markup (plain text, one phrase per line):
+  line break    a short pause (--pause seconds)
+  blank line    end of a thought: twice the pause
+  *word*        emphasis: a small beat before it, then slightly slower, louder and higher.
+                Use it on one or two words a sentence at most, the ones a person would press on.
+  |             a deliberate beat mid-sentence, without breaking the sentence's intonation
+--voice       one voice id (templates/voice.md) or a weighted blend: am_liam:0.7,am_eric:0.3
+--tone light  a gentle bass cut and a touch of clarity (needs ffmpeg)
+--lang        a = American English, b = British English, h = Hindi. Default: the voice's first letter.
+Emphasis and beats need word timings, which Kokoro gives for English only; in other languages
+they are dropped with a warning and the line is read plainly. Telugu: see templates/voice.md.
 """
 import os
+import re
+import subprocess
 import sys
 
 os.environ.setdefault("HF_HOME", os.path.join(os.path.expanduser("~/.heraldwright-tools"), "hf-cache"))
+
+RATE = 24000
+BEAT = 0.16          # seconds of silence for "|" and before an emphasised word
+EMPH_TEMPO = 0.9     # emphasised words are about 11% longer
+EMPH_PITCH = 1.04    # and about 4% higher
+EMPH_GAIN = 1.35     # and about 2.6 dB louder
+TONES = {"light": "highpass=f=90,equalizer=f=180:t=q:w=1.2:g=-4,equalizer=f=3200:t=q:w=1.5:g=2"}
+MARK = re.compile(r"\*([^*]+)\*|\|")
+
+
+def parse(line):
+    """'It *refuses* to | close' -> ('It refuses to close', [(start, end)], [beat char offsets])."""
+    clean, emph, beats, pos, after_beat = "", [], [], 0, False
+    for m in MARK.finditer(line):
+        seg = line[pos:m.start()]
+        clean += seg.lstrip() if after_beat else seg
+        after_beat = m.group(0) == "|"
+        if after_beat:
+            clean = clean.rstrip() + " "
+            beats.append(len(clean))
+        else:
+            emph.append((len(clean), len(clean) + len(m.group(1))))
+            clean += m.group(1)
+        pos = m.end()
+    rest = line[pos:]
+    clean += rest.lstrip() if after_beat else rest
+    return clean.rstrip(), emph, beats
+
+
+def align(text, tokens):
+    """Character span of each Kokoro token in text, found in order."""
+    spans, cur = [], 0
+    for t in tokens:
+        i = text.find(t.text, cur) if t.text else -1
+        spans.append((i, i + len(t.text)) if i >= 0 else (cur, cur))
+        if i >= 0:
+            cur = i + len(t.text)
+    return spans
+
+
+def ffmpeg(audio, filt):
+    import numpy as np
+    out = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-",
+                          "-af", filt, "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-"],
+                         input=audio.astype(np.float32).tobytes(), capture_output=True, check=True).stdout
+    return np.frombuffer(out, dtype=np.float32).copy()
+
+
+def fade(a, ms=8):
+    n = min(len(a) // 2, int(RATE * ms / 1000))
+    if n:
+        ramp = __import__("numpy").linspace(0, 1, n, dtype="float32")
+        a[:n] *= ramp
+        a[-n:] *= ramp[::-1]
+    return a
+
+
+def shape(audio, tokens, spans, emph, beats):
+    """Cut the line at token edges; stretch and lift emphasised words; insert beats."""
+    import numpy as np
+    silence = np.zeros(int(RATE * BEAT), dtype=np.float32)
+    pieces, last = [], 0
+    for tok, (s, e) in zip(tokens, spans):
+        if tok.start_ts is None or tok.end_ts is None:
+            continue
+        a, b = int(tok.start_ts * RATE), int(tok.end_ts * RATE)
+        if a > last:
+            pieces.append(audio[last:a])
+        if any(s == bs for bs in beats):
+            pieces.append(silence)
+        word = audio[a:b]
+        if word.size and any(s >= es and e <= ee for es, ee in emph):
+            if any(s == es for es, _ in emph):
+                pieces.append(silence[: len(silence) // 2])
+            filt = f"asetrate={RATE * EMPH_PITCH:.0f},aresample={RATE},atempo={EMPH_TEMPO / EMPH_PITCH:.4f}"
+            word = fade(ffmpeg(word, filt) * EMPH_GAIN)
+        pieces.append(word)
+        last = b
+    pieces.append(audio[last:])
+    return np.concatenate([p for p in pieces if p.size])
 
 
 def trim(a, level=0.01, keep=0.04):
@@ -21,7 +111,7 @@ def trim(a, level=0.01, keep=0.04):
     loud = np.flatnonzero(np.abs(a) > level)
     if not loud.size:
         return a
-    pad = int(24000 * keep)
+    pad = int(RATE * keep)
     return a[max(0, loud[0] - pad): loud[-1] + pad]
 
 
@@ -34,6 +124,10 @@ def blend(pipe, spec):
     return sum(pipe.load_voice(v) * (w / total) for v, w in pairs)
 
 
+def opt(argv, name, default):
+    return argv[argv.index(name) + 1] if name in argv else default
+
+
 def main(argv):
     if len(argv) < 2 or "--voice" not in argv:
         print(__doc__)
@@ -42,26 +136,45 @@ def main(argv):
     import soundfile as sf
     from kokoro import KPipeline
     src, out = argv[0], argv[1]
-    voice = argv[argv.index("--voice") + 1]
-    speed = float(argv[argv.index("--speed") + 1]) if "--speed" in argv else 1.0
-    lang = argv[argv.index("--lang") + 1] if "--lang" in argv else voice.split(":")[0][0]
-    gap = float(argv[argv.index("--pause") + 1]) if "--pause" in argv else 0.35
-    text = open(src).read().strip()
+    voice = opt(argv, "--voice", "")
+    speed = float(opt(argv, "--speed", 1.0))
+    gap = float(opt(argv, "--pause", 0.35))
+    tone = opt(argv, "--tone", "")
+    lang = opt(argv, "--lang", voice.split(":")[0][0])
+    if tone and tone not in TONES:
+        print(f"Unknown --tone {tone}; choose from {', '.join(TONES)}")
+        return 2
+    if lang not in "abh" or len(lang) != 1:
+        print(f"Kokoro cannot speak language '{lang}' here. For Telugu, see templates/voice.md.")
+        return 2
     pipe = KPipeline(lang_code=lang, repo_id="hexgrad/Kokoro-82M")
     style = blend(pipe, voice)
-    chunks = []
-    for line in text.split("\n"):
-        if not line.strip():
+    pause = np.zeros(int(RATE * gap), dtype=np.float32)
+    chunks, warned = [], False
+    for raw in open(src).read().strip().split("\n"):
+        if not raw.strip():
             if chunks:
-                chunks.append(np.zeros(int(24000 * gap), dtype=np.float32))  # thought break: one extra gap
+                chunks.append(pause)  # end of a thought: one extra gap
             continue
-        parts = [a.numpy() if hasattr(a, "numpy") else np.asarray(a) for _, _, a in pipe(line.strip(), voice=style, speed=speed)]
-        chunks.append(trim(np.concatenate(parts)))
-        chunks.append(np.zeros(int(24000 * gap), dtype=np.float32))
+        text, emph, beats = parse(raw.strip())
+        parts = []
+        for r in pipe(text, voice=style, speed=speed):
+            audio = r.audio.numpy() if hasattr(r.audio, "numpy") else np.asarray(r.audio)
+            tokens = r.tokens or []
+            if (emph or beats) and tokens and all(t.start_ts is not None for t in tokens):
+                audio = shape(audio, tokens, align(text, tokens), emph, beats)
+            elif (emph or beats) and not warned:
+                print("Note: emphasis and beats need English word timings; reading those lines plainly.")
+                warned = True
+            parts.append(audio)
+        chunks += [trim(np.concatenate(parts)), pause]
     audio = np.concatenate(chunks[:-1])
-    sf.write(out, audio, 24000)
-    print(f"OK {out} {len(audio) / 24000:.1f}s voice={voice} speed={speed}")
+    if tone:
+        audio = ffmpeg(audio, TONES[tone])
+    sf.write(out, audio, RATE)
+    print(f"OK {out} {len(audio) / RATE:.1f}s voice={voice} speed={speed} pause={gap} tone={tone or 'none'}")
     return 0
+
 
 if __name__ == "__main__":
     sys.exit(main(sys.argv[1:]))

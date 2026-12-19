@@ -52,9 +52,17 @@ Adding the marketplace only makes Heraldwright available; the second command ins
 - **Bundled scripts** (in `scripts/`, run locally, no network): `post_lint.py` checks post copy against
   platform limits and banned patterns; `render.py` renders HTML to PNG with your installed Chrome,
   Chromium or Edge; `check_tools.py` reports which content tools are installed; `record_scene.mjs`
-  records an HTML animation to video with the Playwright library, if you installed it.
+  records an HTML animation to video with the Playwright library (real time, or frame by frame with
+  `--fps`), if you installed it.
+- **Narration and voice** (only if you set up the video tools): `speak.py` narrates a script with the
+  Kokoro text-to-speech model on your machine. On first use Kokoro downloads its model files (about
+  330 MB) from Hugging Face into `~/.heraldwright-tools/hf-cache`; after that it runs offline. Your script
+  text never leaves your machine. `voice_profile.py` measures pitch and pace from a recording you
+  provide, locally with `ffmpeg`, so a stock voice can be matched to yours; it never clones a voice, and
+  the playbook deletes the recording after measuring.
 - **Optional tools you install yourself, after being asked:** the Playwright library and `ffmpeg` for
-  video, and a text-to-speech engine for narration. Heraldwright never installs anything without your yes.
+  video, and Kokoro for narration, into `~/.heraldwright-tools`. Heraldwright never installs anything
+  without your yes.
 - **Web research:** the brand strategist may use Claude Code's web search and fetch tools to study public
   channels and formats. Your files are not sent anywhere.
 - **No posting, no logins, no accounts:** Heraldwright never signs in to or publishes on any platform.
